@@ -49,6 +49,7 @@ export class ReservasService {
       const reservaActiva = await reservaRepository.findOne({
         where: {
           evento: { id: evento.id },
+          usuario: { id: usuarioId },
           estado: EstadoReserva.CONFIRMADA,
         },
       });

@@ -79,7 +79,7 @@ describe('ReservasService', () => {
   it('rejects another confirmed reservation for the same event', async () => {
     reservaRepository.findOne.mockResolvedValue({
       id: 2,
-      usuario: { id: 9 },
+      usuario: { id: 7 },
       estado: EstadoReserva.CONFIRMADA,
     } as Reserva);
 
@@ -90,6 +90,7 @@ describe('ReservasService', () => {
     expect(reservaRepository.findOne).toHaveBeenCalledWith({
       where: {
         evento: { id: 1 },
+        usuario: { id: 7 },
         estado: EstadoReserva.CONFIRMADA,
       },
     });
@@ -97,7 +98,7 @@ describe('ReservasService', () => {
     expect(reservaRepository.save).not.toHaveBeenCalled();
   });
 
-  it('allows a new reservation when the event has no confirmed reservation', async () => {
+  it('allows another user to reserve an event that is already reserved', async () => {
     const reserva = await service.create(
       { eventoId: 1, cantidadPersonas: 2 },
       7,
@@ -116,6 +117,13 @@ describe('ReservasService', () => {
         estado: EstadoReserva.CONFIRMADA,
       }),
     );
+    expect(reservaRepository.findOne).toHaveBeenCalledWith({
+      where: {
+        evento: { id: 1 },
+        usuario: { id: 7 },
+        estado: EstadoReserva.CONFIRMADA,
+      },
+    });
     expect(reserva.estado).toBe(EstadoReserva.CONFIRMADA);
   });
 });
