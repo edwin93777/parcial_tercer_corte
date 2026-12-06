@@ -8,7 +8,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EstadoReserva } from '../common/enums/estado-reserva.enum';
 import { Rol } from '../common/enums/rol.enum';
-import { EventosService } from '../eventos/eventos.service';
 import { Evento } from '../eventos/entities/evento.entity';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { CreateReservaDto } from './dto/create-reserva.dto';
@@ -19,7 +18,6 @@ export class ReservasService {
   constructor(
     @InjectRepository(Reserva)
     private readonly reservaRepository: Repository<Reserva>,
-    private readonly eventosService: EventosService,
     private readonly usuariosService: UsuariosService,
   ) {}
 
@@ -28,34 +26,60 @@ export class ReservasService {
     usuarioId: number,
   ): Promise<Reserva> {
     const cantidadPersonas = createReservaDto.cantidadPersonas ?? 1;
-    const evento = await this.eventosService.findOne(createReservaDto.eventoId);
+    return this.reservaRepository.manager.transaction(async (manager) => {
+      const eventoRepository = manager.getRepository(Evento);
+      const evento = await eventoRepository.findOne({
+        where: { id: createReservaDto.eventoId },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-    if (!evento.activo) {
-      throw new BadRequestException(
-        'El evento no está disponible para reservas',
-      );
-    }
+      if (!evento) {
+        throw new NotFoundException(
+          `Evento con ID ${createReservaDto.eventoId} no encontrado`,
+        );
+      }
 
-    if (evento.cupos < cantidadPersonas) {
-      throw new BadRequestException(
-        `No hay suficientes cupos disponibles. Cupos restantes: ${evento.cupos}`,
-      );
-    }
+      if (!evento.activo) {
+        throw new BadRequestException(
+          'El evento no está disponible para reservas',
+        );
+      }
 
-    const usuario = await this.usuariosService.findOne(usuarioId);
-    await this.eventosService.descontarCupos(evento, cantidadPersonas);
+      const reservaRepository = manager.getRepository(Reserva);
+      const reservaActiva = await reservaRepository.findOne({
+        where: {
+          evento: { id: evento.id },
+          estado: EstadoReserva.CONFIRMADA,
+        },
+      });
 
-    const codigo = `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      if (reservaActiva) {
+        throw new BadRequestException(
+          'Este evento ya cuenta con una reserva confirmada',
+        );
+      }
 
-    const reserva = this.reservaRepository.create({
-      codigo,
-      cantidadPersonas,
-      estado: EstadoReserva.CONFIRMADA,
-      evento,
-      usuario,
+      if (evento.cupos < cantidadPersonas) {
+        throw new BadRequestException(
+          `No hay suficientes cupos disponibles. Cupos restantes: ${evento.cupos}`,
+        );
+      }
+
+      const usuario = await this.usuariosService.findOne(usuarioId);
+      evento.cupos -= cantidadPersonas;
+      await eventoRepository.save(evento);
+
+      const codigo = `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const reserva = reservaRepository.create({
+        codigo,
+        cantidadPersonas,
+        estado: EstadoReserva.CONFIRMADA,
+        evento,
+        usuario,
+      });
+
+      return reservaRepository.save(reserva);
     });
-
-    return this.reservaRepository.save(reserva);
   }
 
   async findAll(): Promise<Reserva[]> {
